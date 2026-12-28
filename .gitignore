@@ -1,0 +1,66 @@
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# Keys & certificates
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Logs (keep tracked Dieharder benchmark evidence referenced by VERIFICATION.md & README.md)
+*.log
+!DKS/verification/results/dieharder_*.log
+
+# Testing, fuzzing & static analysis caches
+.pytest_cache/
+.hypothesis/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+coverage.xml
+crash-*
+leak-*
+timeout-*
+oom-*
+
+# Build, packaging & compiled artifacts
+build/
+dist/
+*.egg-info/
+.eggs/
+wheels/
+*.o
+*.so
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Generated RNG streams (produced locally by verification.gen_stream)
+streams/
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+desktop.ini
+*:Zone.Identifier
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
