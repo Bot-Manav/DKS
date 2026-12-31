@@ -1,37 +1,59 @@
 # Verification: results and how to reproduce them
 
-Everything below was run in a Linux environment (2 cores, Python 3). Numbers come from `verification/results/`.
+Prior recorded results in `verification/results/` and `results/` were produced on **DKS v3** in a
+Linux environment (2 cores, Python 3). They have **not** been re-run on v4 where `cryptography` or
+optional Linux tools are absent.
+
 **None of this makes DKS a standard or reviewed construction. Use it at your own risk.**
 
-## Setup (from the repository root)
+## Setup (run from inside `DKS/`)
 
+```bash
+pip install -e ".[dev]"
+# Optional statistical dependencies:
+pip install -e ".[stats]"
+# Optional Linux tools (Dieharder / Atheris):
+pip install atheris
+sudo apt install dieharder
 ```
-pip install cryptography pytest hypothesis atheris nistrng numpy
-sudo apt install dieharder        # only for the Dieharder step
-```
 
-## Results and commands
+## Commands for DKS v4
 
-| # | Check | Command | Result found |
+| # | Check | Command (from `DKS/`) | Notes |
 |---|---|---|---|
-| 1 | Unit, vector and property tests | `python3 -m pytest -q` | 617 passed |
-| 2 | Reference implementation self-test (RFC 8439, RFC 5869 vectors) | `python3 -I verification/dks_ref_selftest.py` | passes |
-| 3 | Reference vs `dks.py`, 20,000 cases | `python3 -m verification.crosscheck 20000` | Wycheproof 316/316 and 83/83; valid 20000/20000; failure (gibberish bytes + flag) 20000/20000; ALL MATCH |
-| 4 | Differential fuzz of primitives | `python3 -m verification.fuzz_primitives 50000` | 0 mismatches |
-| 5 | Coverage-guided fuzz of `dks.py` | `python3 -m verification.fuzz_atheris -max_total_time=300 -artifact_prefix=/tmp/dks_fuzz/` | 1,512,288 runs, no crash, no property violation |
-| 6 | Timing (dudect-style, run alone) | `python3 -m verification.timing` | no evidence of leak in 5 of 7 comparisons; valid vs tampered t=-7.3 and valid vs wrong key t=-6.2 (about 150 ns), which is expected because the returned flag differs |
-| 7 | Chain vs plain HKDF cost | `python3 -m verification.chain_vs_hkdf` | chain 17x to 254x slower for key derivation, same inputs |
-| 8 | Dieharder, 256 MB streams | `python3 -m verification.gen_stream dks 256 dks.bin` then `DH_TIMEOUT=600 sh verification/dieharder_run.sh dks.bin dh.log` (repeat with `urandom`) | DKS: 52 PASSED, 1 WEAK (`marsaglia_tsang_gcd`), 1 FAILED (`rgb_minimum_distance`). `os.urandom`: 52 PASSED, 2 FAILED (same two). Inconclusive |
-| 9 | Dieharder `rgb_minimum_distance`, 4 GB streamed, no rewind | `python3 -m verification.gen_stream urandom 4096 /dev/stdout \| dieharder -g 200 -d 201` | FAILED on `os.urandom` too. This test fails on known-good data in this build, so it says nothing about DKS |
-| 10 | SP 800-22 (30 x 2,000,000 bits) | `python3 sp800_22_run.py dks 30` and `... urandom 30` (needs the external reference via `DKS_SP800_22_REF` for 5 tests) | DKS 2/39 entries under the proportion threshold, `os.urandom` 4/39. Inconclusive, not a clean pass |
+| 1 | Core unit, vector, and property tests | `python -m pytest -q` | Does not require `nistrng`/`numpy`/`scipy` (SP 800-22 lives in `test_sp800_22.py`) |
+| 2 | Reference implementation self-test (RFC 8439, RFC 5869, v4 KAT/decoy) | `python -I verification/dks_ref_selftest.py` | Pure stdlib — runs without `cryptography` |
+| 3 | Reference vs `dks.py` cross-check | `python -m verification.crosscheck 20000` | Verifies v4 ciphertext, AAD, `DKSAuthError`, `open()`, and decoy bytes |
+| 4 | Differential fuzz of primitives | `python -m verification.fuzz_primitives 50000` | Compares pure-stdlib ChaCha20-Poly1305 & HKDF against `cryptography` |
+| 5 | Coverage-guided fuzz of `dks.py` | `python -m verification.fuzz_atheris -max_total_time=300` | Tests `decrypt()`, `open()`, `decrypt_decoy()`, and `aad` |
+| 6 | Timing probe (dudect-style, run alone) | `python -m verification.timing` | Probes `decrypt_decoy()` / `encrypt()`. Python is not constant-time |
+| 7 | Chain vs plain HKDF cost | `python -m verification.chain_vs_hkdf` | Measures relative overhead of the length-indexed chain |
+| 8 | Dieharder (256 MB streams) | `python -m verification.gen_stream dks 256 dks.bin && DH_TIMEOUT=600 bash verification/dieharder_run.sh dks.bin dh.log` | Test 200 (`rgb_bitdist`) now passes `-n "${DH_NTUPLE:-1}"` |
+| 9 | SP 800-22 (30 × 2,000,000 bits) | `python sp800_22_run.py dks 30` and `python sp800_22_run.py urandom 30` | Set `DKS_SP800_22_REF` for the 5 external reference tests |
+
+## Prior Recorded Results (DKS v3, checked into `verification/results/`)
+
+| Check | Recorded v3 result |
+|---|---|
+| `pytest -q` | 617 passed |
+| `dks_ref_selftest.py` | passed |
+| `crosscheck 20000` | Wycheproof 316/316 & 83/83; valid 20000/20000; failure 20000/20000; `ALL MATCH` |
+| `fuzz_primitives 50000` | 0 mismatches |
+| `fuzz_atheris` (300 s) | 1,512,288 runs, no crash or property violation |
+| `timing.py` (60,000/class) | 5/7 comparisons: no evidence of leak; valid vs tampered `t=-7.3` (`-137 ns`) and valid vs wrong key `t=-6.2` (`-160 ns`). **Note:** The previous explanation attributing this solely to the returned flag was inaccurate — `dks.decrypt()` in v3 returned only bytes, not the flag. In Python, small timing differences between valid and invalid paths can arise from interpreter overhead, branch prediction, data caching, or CPython big-integer limb sizing inside `_select()`. Python cannot guarantee constant-time execution. |
+| `chain_vs_hkdf` | Chain is 17×–254× slower than plain HKDF |
+| Dieharder (256 MB) | DKS: 52 PASSED, 1 WEAK (`marsaglia_tsang_gcd`), 1 FAILED (`rgb_minimum_distance`); `os.urandom`: 52 PASSED, 2 FAILED (same two). Test 200 failed to start in v3 because `-n <ntuple>` was omitted (fixed in `dieharder_run.sh`) |
+| Dieharder `rgb_minimum_distance` (4 GB streamed) | FAILED on `os.urandom` too (indicates a test/build issue, not evidence about DKS) |
+| SP 800-22 (30 × 2,000,000 bits) | DKS 2/39 below proportion threshold, `os.urandom` 4/39 below threshold; inconclusive |
 
 ## What these results do and do not show
 
-- They show the code matches its written spec, the primitives match published vectors, and no crash or inconsistency was found in the tested inputs.
-- They do not show security. Statistical tests cannot prove an encryption scheme secure, and a pass would not either.
-- The independent implementation was written from the same spec without reference to dks.py. It is not the work of an independent team.
-- `verification/DESIGN_ANALYSIS.md` is an unreviewed draft. The chain reads only key, salt and length, not content.
+- They verify conformance to the written spec, standard test vectors, and absence of crashes in tested inputs.
+- They do **not** prove cryptographic security. Statistical tests cannot prove an encryption scheme secure.
+- `dks_ref.py` was written within the same project from the same spec (not an independent team).
+- `verification/DESIGN_ANALYSIS.md` is an unreviewed draft covering the v3 design (its structural observations about the length-indexed chain apply equally to v4).
 
 ## Still needed
 
-Cryptographer review, a checked security proof, the official NIST STS code with 1,000+ sequences, TestU01 BigCrush, constant-time testing in a compiled language, and public cryptanalysis.
+Independent cryptographer review, a verified formal proof, official NIST STS with 1,000+ sequences,
+TestU01 BigCrush, constant-time implementation/verification in a compiled language, and public cryptanalysis.

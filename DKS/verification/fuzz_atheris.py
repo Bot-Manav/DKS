@@ -1,17 +1,14 @@
 """Coverage-guided fuzzing of dks.py with Atheris.
 
-Run from the repository root, for example:
+Run from the DKS/ package directory, for example:
     python -m verification.fuzz_atheris -max_total_time=300 -artifact_prefix=/tmp/dks_fuzz/
 
 Properties checked on every input:
-  * No exception other than the documented key errors.
-  * decrypt() always returns bytes of the documented length.
-  * Round trip: decrypt(encrypt(m)) == m and verify() is True.
-  * Any single-bit change to a valid blob makes verify() False and never returns the plaintext.
+  * `decrypt()` raises `DKSAuthError` on any invalid blob and returns exact plaintext otherwise.
+  * `open()` and `decrypt_decoy()` return bytes of length max(0, len(blob) - OVERHEAD).
+  * Round trip with arbitrary AAD succeeds cleanly.
+  * Any single-bit flip makes `verify()` False, `decrypt()` raise, and never returns plaintext.
   * Arbitrary bytes must not authenticate (an accepted random blob would be a forgery).
-
-Atheris instruments Python code only. The C code inside the cryptography package is not
-instrumented, so coverage guidance applies to dks.py.
 """
 
 from __future__ import annotations
@@ -27,34 +24,44 @@ with atheris.instrument_imports():
 def one_input(data: bytes) -> None:
     fdp = atheris.FuzzedDataProvider(data)
     key = fdp.ConsumeBytes(32).ljust(32, b"\x00")
+    aad = fdp.ConsumeBytes(fdp.ConsumeIntInRange(0, 64))
 
     if fdp.ConsumeBool():
-        # Round trip, then mutate a valid blob.
         pt = fdp.ConsumeBytes(fdp.ConsumeIntInRange(0, 2048))
-        blob = dks.encrypt(key, pt)
+        blob = dks.encrypt(key, pt, aad=aad)
         assert len(blob) == len(pt) + dks.OVERHEAD
-        assert dks.verify(key, blob)
-        assert dks.decrypt(key, blob) == pt
+        assert dks.verify(key, blob, aad=aad)
+        assert dks.decrypt(key, blob, aad=aad) == pt
+        assert dks.open(key, blob, aad=aad) == (pt, True)
+
         idx = fdp.ConsumeIntInRange(0, len(blob) - 1)
         bit = fdp.ConsumeIntInRange(0, 7)
         mutated = bytearray(blob)
         mutated[idx] ^= 1 << bit
-        mutated = bytes(mutated)
-        assert not dks.verify(key, mutated)
-        out = dks.decrypt(key, mutated)
+        mutated_b = bytes(mutated)
+        assert not dks.verify(key, mutated_b, aad=aad)
+        try:
+            dks.decrypt(key, mutated_b, aad=aad)
+            raise AssertionError("tampered blob decrypted without raising DKSAuthError")
+        except dks.DKSAuthError:
+            pass
+        out = dks.decrypt_decoy(key, mutated_b, aad=aad)
         assert isinstance(out, bytes)
-        assert len(out) == max(0, len(mutated) - dks.OVERHEAD)
+        assert len(out) == max(0, len(mutated_b) - dks.OVERHEAD)
         if len(pt) >= 8:
             assert out != pt
     else:
-        # Arbitrary bytes into the decrypt path.
         blob = fdp.ConsumeBytes(fdp.remaining_bytes())
-        out, ok = dks._open(key, blob)
+        out, ok = dks.open(key, blob, aad=aad)
         assert isinstance(out, bytes)
         assert not ok, "random bytes authenticated: forgery"
         assert len(out) == max(0, len(blob) - dks.OVERHEAD)
+        try:
+            dks.decrypt(key, blob, aad=aad)
+            raise AssertionError("random bytes decrypted without raising DKSAuthError")
+        except dks.DKSAuthError:
+            pass
 
-    # Wrong key sizes and types must raise only the documented errors.
     try:
         dks.encrypt(fdp.ConsumeBytes(fdp.ConsumeIntInRange(0, 40)), b"x")
     except ValueError:

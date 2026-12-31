@@ -1,24 +1,21 @@
-"""dudect-style timing test for dks.py (Python, so noisy and only indicative).
+"""dudect-style timing probe for dks.py (Python, so noisy and only indicative).
 
-Run from the repository root:
+Run from the DKS/ package directory:
     python -m verification.timing            # 60000 measurements per class
     python -m verification.timing 200000
 
-For each test, two input classes are timed in random interleaved order. The statistic is a
-Welch t-test on the timings, taking the largest |t| over several upper-percentile crops
-(dudect, Reparaz, Balasch and Verbauwhede 2017). Rule of thumb from dudect:
-|t| < 4.5 no evidence of a timing difference, |t| > 10 a clear difference.
-
-A difference found by a test marked EXPECTED is not a defect of the harness. It shows the
-code path differs (for example valid vs invalid blobs) and is the point of the test.
+Tests the explicit uniform-result decoy path (`decrypt_decoy()` / `open()`).
+Note: pure Python cannot guarantee constant-time execution. Differences in
+valid vs invalid timings can arise from interpreter overhead, branch/data
+caching, or CPython bigint limb sizes inside `_select()`.
 """
 
 from __future__ import annotations
 
+import argparse
 import math
 import os
 import random
-import sys
 import time
 
 import dks
@@ -31,7 +28,10 @@ def welch_t(a: list[int], b: list[int]) -> tuple[float, float]:
     ma, mb = sum(a) / na, sum(b) / nb
     va = sum((x - ma) ** 2 for x in a) / (na - 1)
     vb = sum((x - mb) ** 2 for x in b) / (nb - 1)
-    return (ma - mb) / math.sqrt(va / na + vb / nb), ma - mb
+    denom = math.sqrt(va / na + vb / nb)
+    if denom == 0.0:
+        return 0.0, ma - mb
+    return (ma - mb) / denom, ma - mb
 
 
 def percentile(values: list[int], pct: float) -> int:
@@ -45,7 +45,7 @@ def measure(fn_a, fn_b, n: int, rng: random.Random) -> tuple[float, float]:
     tb: list[int] = []
     order = [0] * n + [1] * n
     rng.shuffle(order)
-    for _ in range(500):  # warm up
+    for _ in range(500):
         fn_a()
         fn_b()
     for cls in order:
@@ -55,8 +55,9 @@ def measure(fn_a, fn_b, n: int, rng: random.Random) -> tuple[float, float]:
         dt = time.perf_counter_ns() - t0
         (tb if cls else ta).append(dt)
     best_t, best_diff = 0.0, 0.0
+    combined = ta + tb
     for crop in CROPS:
-        lim = percentile(ta + tb, crop)
+        lim = percentile(combined, crop)
         a = [x for x in ta if x <= lim]
         b = [x for x in tb if x <= lim]
         if len(a) < 100 or len(b) < 100:
@@ -68,17 +69,22 @@ def measure(fn_a, fn_b, n: int, rng: random.Random) -> tuple[float, float]:
 
 
 def main() -> int:
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 60000
+    parser = argparse.ArgumentParser(description="dudect-style timing probe for DKS v4.")
+    parser.add_argument("n", nargs="?", type=int, default=60000, help="Measurements per class")
+    args = parser.parse_args()
+    if args.n < 200:
+        parser.error("n must be >= 200")
+    n = args.n
     rng = random.Random(int(os.environ.get("DKS_TIMING_SEED", "4242")))
     key = os.urandom(32)
     msg = os.urandom(1024)
     good = dks.encrypt(key, msg)
     bad_tag_last = bytearray(good)
     bad_tag_last[-1] ^= 1
-    bad_tag_last = bytes(bad_tag_last)
+    bad_tag_last_b = bytes(bad_tag_last)
     bad_tag_first = bytearray(good)
     bad_tag_first[-dks.TAG_LEN] ^= 1
-    bad_tag_first = bytes(bad_tag_first)
+    bad_tag_first_b = bytes(bad_tag_first)
     wrong_key = os.urandom(32)
 
     key_zero, key_ones = bytes(32), b"\xff" * 32
@@ -89,19 +95,19 @@ def main() -> int:
     b_pt_rand = dks.encrypt(key, pt_rand)
 
     tests = [
-        ("valid blob vs tampered blob (decrypt)", "EXPECTED (code paths differ)",
-         lambda: dks.decrypt(key, good), lambda: dks.decrypt(key, bad_tag_last)),
-        ("valid blob vs wrong key (decrypt)", "EXPECTED (code paths differ)",
-         lambda: dks.decrypt(key, good), lambda: dks.decrypt(wrong_key, good)),
-        ("tag mismatch in first byte vs last byte (decrypt)", "should show no leak",
-         lambda: dks.decrypt(key, bad_tag_first), lambda: dks.decrypt(key, bad_tag_last)),
-        ("tampered vs wrong key (decrypt, both invalid)", "should show no leak",
-         lambda: dks.decrypt(key, bad_tag_last), lambda: dks.decrypt(wrong_key, good)),
-        ("all-zero key vs all-ones key (decrypt)", "should show no leak",
-         lambda: dks.decrypt(key_zero, blob_zero), lambda: dks.decrypt(key_ones, blob_ones)),
-        ("all-zero plaintext vs random plaintext (decrypt)", "should show no leak",
-         lambda: dks.decrypt(key, b_pt_zero), lambda: dks.decrypt(key, b_pt_rand)),
-        ("all-zero key vs all-ones key (encrypt)", "should show no leak",
+        ("valid vs tampered (decrypt_decoy)", "indicative (Python not CT)",
+         lambda: dks.decrypt_decoy(key, good), lambda: dks.decrypt_decoy(key, bad_tag_last_b)),
+        ("valid vs wrong key (decrypt_decoy)", "indicative (Python not CT)",
+         lambda: dks.decrypt_decoy(key, good), lambda: dks.decrypt_decoy(wrong_key, good)),
+        ("tag mismatch first vs last byte (decrypt_decoy)", "should show no leak",
+         lambda: dks.decrypt_decoy(key, bad_tag_first_b), lambda: dks.decrypt_decoy(key, bad_tag_last_b)),
+        ("tampered vs wrong key (decrypt_decoy)", "should show no leak",
+         lambda: dks.decrypt_decoy(key, bad_tag_last_b), lambda: dks.decrypt_decoy(wrong_key, good)),
+        ("all-zero vs all-ones key (decrypt_decoy)", "should show no leak",
+         lambda: dks.decrypt_decoy(key_zero, blob_zero), lambda: dks.decrypt_decoy(key_ones, blob_ones)),
+        ("all-zero vs random plaintext (decrypt_decoy)", "should show no leak",
+         lambda: dks.decrypt_decoy(key, b_pt_zero), lambda: dks.decrypt_decoy(key, b_pt_rand)),
+        ("all-zero vs all-ones key (encrypt)", "should show no leak",
          lambda: dks.encrypt(key_zero, msg), lambda: dks.encrypt(key_ones, msg)),
     ]
     print(f"{n} measurements per class, 1024-byte message\n")

@@ -1,18 +1,58 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "dks"
-version = "0.3.0"
+version = "0.4.0"
 description = "Dynamic Key-State Encryption: research prototype"
-readme = "README.md"
+# Root README.md sits one level above DKS/; SPEC.md is inside the package root for valid sdist builds.
+readme = "SPEC.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "MIT"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security :: Cryptography",
+]
 dependencies = ["cryptography>=42"]
 
+[project.urls]
+Repository = "https://github.com/Bot-Manav/DKS"
+
 [project.optional-dependencies]
-dev = ["pytest>=8", "hypothesis>=6", "nistrng>=1.2", "numpy", "scipy", "ruff", "mypy", "bandit"]
+dev = ["pytest>=8", "hypothesis>=6", "ruff", "mypy", "bandit"]
+stats = ["nistrng>=1.2", "numpy", "scipy"]
 
 [tool.setuptools]
-py-modules = ["dks", "sp800_22", "sp800_22_run"]
+py-modules = ["dks"]
+
+[tool.pytest.ini_options]
+testpaths = ["."]
+markers = [
+    "slow: long statistical battery (about 8 minutes); run with -m slow",
+]
+addopts = "-m 'not slow'"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+ignore = [
+    "S101",  # assert used in tests and verification scripts
+    "S311",  # deterministic random used in reproducible test/benchmark scripts
+]
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true
