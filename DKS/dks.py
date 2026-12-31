@@ -257,7 +257,11 @@ def _pad16(data: bytes) -> bytes:
 
 def _poly1305_tag(mk: bytes, nonce: bytes, ct: bytes, full_aad: bytes) -> bytes:
     """Compute the RFC 8439 section 2.8 Poly1305 tag without re-encrypting plaintext."""
-    otk = Cipher(algorithms.ChaCha20(mk, b"\x00\x00\x00\x00" + nonce), mode=None).encryptor().update(bytes(32))
+    otk = (
+        Cipher(algorithms.ChaCha20(mk, b"\x00\x00\x00\x00" + nonce), mode=None)
+        .encryptor()
+        .update(bytes(32))
+    )
     mac = Poly1305(otk)
     mac.update(full_aad)
     pad = _pad16(full_aad)

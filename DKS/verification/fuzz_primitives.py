@@ -44,13 +44,16 @@ def main() -> int:
             print(f"AEAD tamper handling mismatch at {i}")
 
         # HKDF extract and expand against the library, including multi-block outputs.
-        salt, ikm, info = rng.randbytes(rng.randrange(0, 64)), rng.randbytes(rng.randrange(1, 80)), rng.randbytes(rng.randrange(0, 40))
+        salt = rng.randbytes(rng.randrange(0, 64))
+        ikm = rng.randbytes(rng.randrange(1, 80))
+        info = rng.randbytes(rng.randrange(0, 40))
         length = rng.choice([1, 31, 32, 33, 64, 100, rng.randrange(1, 255 * 32 + 1)])
         prk = ref.hkdf_extract(salt, ikm)
         if ref.hkdf_expand(prk, info, length) != HKDFExpand(hashes.SHA256(), length, info).derive(prk):
             bad += 1
             print(f"HKDF-Expand mismatch at {i}")
-        if ref.hkdf_expand(prk, info, length) != HKDF(hashes.SHA256(), length, salt or None, info).derive(ikm):
+        hkdf_out = HKDF(hashes.SHA256(), length, salt or None, info).derive(ikm)
+        if ref.hkdf_expand(prk, info, length) != hkdf_out:
             bad += 1
             print(f"HKDF (extract+expand) mismatch at {i}")
     print(f"differential fuzz: {n} iterations, {bad} mismatches")

@@ -132,7 +132,11 @@ def _check_bytes(val: object, name: str) -> bytes:
     return bytes(val)
 
 
-def _check(key: object, salt: object | None = None, nonce: object | None = None) -> tuple[bytes, bytes, bytes]:
+def _check(
+    key: object,
+    salt: object | None = None,
+    nonce: object | None = None,
+) -> tuple[bytes, bytes, bytes]:
     key_b = _check_bytes(key, "key")
     if len(key_b) != 32:
         raise ValueError("key must be 32 bytes")
