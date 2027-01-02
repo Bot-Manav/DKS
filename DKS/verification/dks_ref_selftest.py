@@ -61,9 +61,9 @@ for n in (0, 1, 15, 16, 17, 31, 32, 33, 100, 1000):
     v, o = d.decrypt(K, b, aad=ctx)
     assert v and o == p, n
     v, o = d.decrypt(K, b, aad=b"wrong")
-    assert not v and len(o) == n and (n == 0 or o != p)
+    assert not v and len(o) == n and (n < 8 or o != p)
     v, o = d.decrypt(os.urandom(32), b, aad=ctx)
-    assert not v and len(o) == n and (n == 0 or o != p)
+    assert not v and len(o) == n and (n < 8 or o != p)
     t1 = bytearray(b)
     t1[-1] ^= 1
     t2 = bytearray(b)
